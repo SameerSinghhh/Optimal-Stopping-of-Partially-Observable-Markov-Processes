@@ -1,0 +1,567 @@
+================================================================================
+COMPLETE EXPLANATION: PAPER + CODE CONNECTION
+================================================================================
+
+This document explains the Ye & Zhou (2012) paper and how the code implements it.
+Written for someone who understands Python but finds the math confusing.
+
+================================================================================
+PART 1: THE PROBLEM IN PLAIN ENGLISH
+================================================================================
+
+WHAT ARE WE TRYING TO DO?
+-------------------------
+You own an American put option. This gives you the right to SELL a stock at
+a fixed price (called the "strike price", K = $40 in our case).
+
+Your goal: Decide WHEN to exercise (use) this option to maximize your profit.
+
+Example:
+- Strike price K = $40
+- If stock price drops to $30, you can exercise and profit $10 (sell at $40,
+  buy at $30)
+- But should you wait? Maybe it will drop to $25 tomorrow...
+
+THE TWIST: HIDDEN VOLATILITY
+----------------------------
+"Volatility" = how much the stock price jumps around.
+- High volatility: stock might go from $36 to $50 or $20 in a short time
+- Low volatility: stock stays close to $36
+
+THE PROBLEM: You can't directly SEE the volatility. You only see the stock price.
+But volatility affects how the stock will move in the future!
+
+This is like trying to predict the weather when you can only see if people
+are carrying umbrellas, but not the actual clouds.
+
+WHY IS THIS HARD?
+-----------------
+1. You must GUESS the hidden volatility from stock prices (filtering problem)
+2. You must decide when to exercise based on incomplete information
+3. The math for finding the EXACT optimal solution is impossible to compute
+
+OUR SOLUTION: BOUNDS
+--------------------
+Instead of finding the exact answer, we find:
+- LOWER BOUND (LB): "The option is worth AT LEAST this much"
+- UPPER BOUND (UB): "The option is worth AT MOST this much"
+
+True value is somewhere between LB and UB. Smaller gap = better estimate.
+
+
+================================================================================
+PART 2: THE MATHEMATICAL MODEL (SIMPLIFIED)
+================================================================================
+
+We have TWO processes running simultaneously:
+
+PROCESS 1: HIDDEN VOLATILITY (X_t)
+----------------------------------
+Paper equation (20):
+X_{t+1} = X_t × e^{-λδ} + θ(1 - e^{-λδ}) + noise
+
+In plain English:
+- X_t is the LOG of volatility (so actual volatility σ = e^X)
+- The volatility "pulls back" toward a long-term average θ
+- λ controls how fast it pulls back (higher = faster)
+- There's random noise that makes it fluctuate
+
+Think of it like a rubber band attached to θ:
+- If X is far from θ, it gets pulled back
+- But random shocks keep pushing it around
+
+Code location: StochasticVolatilityModel.simulate_hidden_state()
+
+```python
+def simulate_hidden_state(self, X_prev):
+    # e^{-λδ} term - how much of previous value to keep
+    # θ(1 - e^{-λδ}) term - pull toward long-term mean
+    # vol_coeff * Z2 - random noise
+    X_next = (X_prev * self.exp_neg_lam_delta +
+              self.theta * self.one_minus_exp +
+              self.vol_coeff * Z2)
+    return X_next
+```
+
+PROCESS 2: STOCK PRICE (S_t) - WHAT WE OBSERVE
+----------------------------------------------
+Paper equation (19):
+S_{t+1} = S_t × exp((r - σ²/2)δ + σ × μ × √δ × Z)
+
+In plain English:
+- Stock price grows on average at rate r (interest rate)
+- σ = e^X is the volatility (from the hidden process)
+- Higher volatility = bigger random jumps
+- μ scales how noisy the observations are
+
+Code location: StochasticVolatilityModel.simulate_observation()
+
+```python
+def simulate_observation(self, X_next, S_prev):
+    sigma = np.exp(X_next)  # Convert log-volatility to volatility
+    drift = (self.r - 0.5 * sigma**2) * self.delta  # Average growth
+    diffusion = sigma * self.mu * np.sqrt(self.delta) * Z1  # Random part
+    S_next = S_prev * np.exp(drift + diffusion)
+    return S_next
+```
+
+THE PAYOFF FUNCTION
+-------------------
+Paper: g(t, S_t) = max{e^{-rδt} × (K - S_t), 0}
+
+In plain English:
+- If stock price S_t < strike K, you profit (K - S_t)
+- If stock price S_t ≥ strike K, payoff is 0 (don't exercise)
+- e^{-rδt} is "discounting" - money today is worth more than money later
+
+Code location: StochasticVolatilityModel.payoff()
+
+```python
+def payoff(self, t, S):
+    discount = np.exp(-self.r * self.delta * t)
+    return np.maximum(discount * (self.K - S), 0)
+```
+
+
+================================================================================
+PART 3: THE FOUR MAIN ALGORITHMS AND THEIR CODE
+================================================================================
+
+ALGORITHM OVERVIEW
+------------------
+1. PARTICLE FILTERING: Guess the hidden volatility from stock prices
+2. LSMC: Find a "pretty good" exercise strategy → gives LOWER BOUND
+3. NESTED SIMULATION: Compute special "martingale" values
+4. DUALITY METHOD: Use martingales to get UPPER BOUND
+
+
+--------------------------------------------------------------------------------
+ALGORITHM 1: PARTICLE FILTERING (estimates hidden volatility)
+--------------------------------------------------------------------------------
+
+THE IDEA:
+Instead of tracking one guess for volatility, track MANY guesses (particles).
+When we see a new stock price, update all guesses based on how well they
+explain what we observed.
+
+STEP BY STEP:
+
+1. INITIALIZE: Start with m particles, all at initial volatility X_0
+
+   Code: ParticleFilter.initialize()
+   ```python
+   def initialize(self):
+       # All particles start at X_0 = theta
+       particles = np.full(self.m, self.model.X0)
+       return particles
+   ```
+
+2. PREDICT: Move each particle forward using volatility dynamics
+
+   "If current volatility is X, where might it be next?"
+
+   Code: Inside ParticleFilter.update()
+   ```python
+   particles_pred = self.model.simulate_hidden_state(particles_prev)
+   ```
+
+3. WEIGHT: Calculate how well each particle explains the observed stock price
+
+   "Given this volatility guess, how likely is the stock price we saw?"
+
+   Code: Inside ParticleFilter.update()
+   ```python
+   likelihoods = self.model.observation_likelihood(S_curr, particles_pred, S_prev)
+   weights = likelihoods / np.sum(likelihoods)  # Normalize to sum to 1
+   ```
+
+4. RESAMPLE: Keep particles proportional to their weights
+
+   "Good guesses survive, bad guesses die out"
+
+   Code: Inside ParticleFilter.update()
+   ```python
+   indices = self.rng.choice(self.m, size=self.m, replace=True, p=weights)
+   particles_new = particles_pred[indices]
+   ```
+
+WHY THIS WORKS:
+After many observations, the particles cluster around the TRUE volatility.
+The collection of particles approximates our BELIEF about the hidden state.
+
+
+--------------------------------------------------------------------------------
+ALGORITHM 2: LSMC (Least Squares Monte Carlo) → LOWER BOUND
+--------------------------------------------------------------------------------
+
+THE IDEA:
+We can't find the OPTIMAL exercise strategy, but we can find a GOOD one.
+Any valid strategy gives a lower bound on the true option value.
+
+THE KEY INSIGHT:
+At each time t, you have two choices:
+1. EXERCISE NOW: Get payoff immediately
+2. WAIT: Get expected future payoff (called "continuation value")
+
+Optimal rule: Exercise if immediate payoff ≥ continuation value
+
+THE PROBLEM:
+We don't know the true continuation value. Solution: ESTIMATE it using regression.
+
+STEP BY STEP:
+
+1. GENERATE PATHS: Simulate many stock price paths
+
+   Code: Inside LSMC.fit()
+   ```python
+   X_paths, S_paths = self.model.generate_paths(N_paths)
+   ```
+
+2. WORK BACKWARDS FROM END:
+   At final time T, you must exercise if in-the-money.
+
+   Code:
+   ```python
+   cash_flows = self.model.payoff(T, S_paths[:, T])
+   ```
+
+3. AT EACH EARLIER TIME t:
+
+   a) For paths that are "in the money" (would profit if exercised now):
+
+      - Use REGRESSION to estimate continuation value
+      - Basis functions capture the relationship between stock price and value
+
+      Code:
+      ```python
+      basis = self.basis_functions(S_paths[itm, t])
+      coeffs, _, _, _ = np.linalg.lstsq(basis, continuation_value, rcond=None)
+      predicted_continuation = basis @ coeffs
+      ```
+
+   b) Compare: Should we exercise or continue?
+
+      Code:
+      ```python
+      exercise = exercise_value[itm] >= predicted_continuation
+      ```
+
+4. THE RESULT:
+   - coefficients: Defines the exercise rule "stop when payoff ≥ estimated continuation"
+   - lower_bound: Average payoff using this rule
+
+WHAT ARE BASIS FUNCTIONS?
+They're simple functions of the stock price that help us approximate
+the continuation value. For one asset:
+
+H1 = {S, S², max(K-S,0), max(K-S,0)², S×max(K-S,0), 1}
+
+Code: LSMC.basis_functions()
+```python
+def basis_functions(self, S):
+    L0 = S                              # Stock price
+    L1 = np.maximum(self.model.K - S, 0)  # Intrinsic value
+    basis = np.column_stack([
+        L0, L0**2,        # S and S²
+        L1, L1**2,        # (K-S)+ and (K-S)+²
+        L0 * L1,          # S × (K-S)+
+        np.ones_like(S)   # Constant term
+    ])
+    return basis
+```
+
+
+--------------------------------------------------------------------------------
+ALGORITHM 3: NESTED SIMULATION (computes martingale differences)
+--------------------------------------------------------------------------------
+
+THE IDEA:
+To get an upper bound, we need something called a "martingale."
+Don't worry about the technical definition - just think of it as a
+"fair game" sequence where the expected change is zero.
+
+WHAT WE COMPUTE:
+Δ_t = E[payoff at stopping | info at time t] - E[payoff at stopping | info at time t-1]
+
+This is the "new information" gained between t-1 and t.
+
+WHY "NESTED"?
+For each particle at time t-1 and t, we simulate MANY future paths
+to estimate the expected payoff. Simulation within simulation = nested.
+
+STEP BY STEP:
+
+1. ESTIMATE E[payoff | time t-1]:
+   - For each particle at t-1, simulate forward
+   - Apply the stopping rule from LSMC
+   - Average the payoffs
+
+   Code: NestedSimulation._estimate_expected_payoff_from_prev()
+
+2. ESTIMATE E[payoff | time t]:
+   - For each particle at t, simulate forward
+   - Apply the stopping rule
+   - Average the payoffs
+
+   Code: NestedSimulation._estimate_expected_payoff_from_curr()
+
+3. COMPUTE DIFFERENCE:
+   Δ_t = (estimate from step 2) - (estimate from step 1)
+
+   Code:
+   ```python
+   def estimate_martingale_difference(self, t, ...):
+       G_t_minus_1 = self._estimate_expected_payoff_from_prev(...)
+       G_t = self._estimate_expected_payoff_from_curr(...)
+       return G_t - G_t_minus_1
+   ```
+
+
+--------------------------------------------------------------------------------
+ALGORITHM 4: FILTERING-BASED DUALITY → UPPER BOUND
+--------------------------------------------------------------------------------
+
+THE IDEA (Theorem 1 in paper):
+The option value equals:
+V = min over all martingales M of: E[max over time t of: (payoff_t - M_t)]
+
+For ANY martingale M, we get an UPPER BOUND:
+V ≤ E[max_t (payoff_t - M_t)]
+
+STEP BY STEP:
+
+1. FOR EACH SAMPLE PATH:
+
+   a) Generate a stock price path
+      ```python
+      X_path, S_path = self.model.generate_path()
+      ```
+
+   b) Run particle filtering to track volatility belief
+      ```python
+      particles_history = pf.filter_path(S_path)
+      ```
+
+   c) Compute martingale M_t by summing differences:
+      M_t = Δ_1 + Δ_2 + ... + Δ_t
+      ```python
+      M_t = 0
+      for t in range(1, T + 1):
+          delta_t = ns.estimate_martingale_difference(...)
+          M_t += delta_t
+      ```
+
+   d) Find the maximum of (payoff - martingale) over all times
+      ```python
+      max_value = max(max_value, g_tilde - M_t)
+      ```
+
+2. AVERAGE OVER ALL PATHS:
+   Upper bound = average of all the max values
+
+   ```python
+   return np.mean(V_samples), np.std(V_samples) / np.sqrt(self.N)
+   ```
+
+
+================================================================================
+PART 4: HOW THE CLASSES CONNECT (FLOW DIAGRAM)
+================================================================================
+
+                    ┌─────────────────────────────┐
+                    │  StochasticVolatilityModel  │
+                    │  (Defines the math model)   │
+                    └─────────────┬───────────────┘
+                                  │
+                    ┌─────────────┴───────────────┐
+                    │                             │
+                    ▼                             ▼
+        ┌───────────────────┐         ┌───────────────────┐
+        │   ParticleFilter  │         │       LSMC        │
+        │ (Track volatility)│         │ (Exercise rule)   │
+        └─────────┬─────────┘         └─────────┬─────────┘
+                  │                             │
+                  │     ┌───────────────────┐   │
+                  │     │ NestedSimulation  │   │
+                  └────►│ (Martingale Δ's)  │◄──┘
+                        └─────────┬─────────┘
+                                  │
+                                  ▼
+                    ┌─────────────────────────────┐
+                    │  FilteringBasedDuality      │
+                    │  (Combines everything)      │
+                    │  → Outputs UPPER BOUND      │
+                    └─────────────────────────────┘
+
+DATA FLOW:
+1. Model defines how stock prices and volatility evolve
+2. LSMC uses Model to find a stopping rule → outputs LOWER BOUND
+3. ParticleFilter uses Model to track hidden volatility
+4. NestedSimulation uses Model + LSMC stopping rule + ParticleFilter
+5. FilteringBasedDuality orchestrates everything → outputs UPPER BOUND
+
+
+================================================================================
+PART 5: THE PARAMETERS EXPLAINED
+================================================================================
+
+FIXED PARAMETERS (same for all experiments):
+--------------------------------------------
+r = 0.05      Interest rate (5% per year)
+              → Money today is worth more than money tomorrow
+              → Affects discounting in payoff
+
+K = 40        Strike price
+              → You can sell at $40 regardless of market price
+              → Payoff = max(40 - stock_price, 0)
+
+δ = 0.1       Time step (1/10 of a year ≈ 5 weeks)
+              → How often you can exercise
+
+T = 10        Number of exercise opportunities
+              → Total time = δ × T = 1 year
+
+S_0 = 36      Initial stock price
+              → Option starts "in the money" (36 < 40)
+
+VARIABLE PARAMETERS (10 different combinations tested):
+-------------------------------------------------------
+θ (theta)     Long-term mean of log-volatility
+              → θ = log(0.1) means long-term volatility ≈ 10%
+              → θ = log(0.2) means long-term volatility ≈ 20%
+              → Higher θ → higher average volatility → higher option value
+
+λ (lambda)    Mean-reversion rate
+              → Higher λ → volatility returns to θ faster
+              → Lower λ → volatility wanders more freely
+
+γ (gamma)     Volatility of volatility
+              → How much the volatility itself fluctuates
+              → Higher γ → more uncertainty about future volatility
+
+μ (mu)        Observation noise
+              → Scales how noisy stock price observations are
+              → Higher μ → harder to infer true volatility from prices
+
+
+================================================================================
+PART 6: UNDERSTANDING THE RESULTS
+================================================================================
+
+WHAT THE OUTPUT MEANS:
+----------------------
+Set   Our LB    Paper LB   Our UB    Paper UB    Gap
+1     3.8133    3.820      3.8179    3.820       0.0046
+
+- Set 1: Parameter combination #1
+- Our LB: Our computed lower bound ($3.81)
+- Paper LB: What the paper reported ($3.82)
+- Our UB: Our computed upper bound ($3.82)
+- Paper UB: What the paper reported ($3.82)
+- Gap: UB - LB = how uncertain we are ($0.005)
+
+INTERPRETATION:
+The true option price is between $3.81 and $3.82.
+Gap of $0.005 means we're very confident (tight bounds).
+
+WHY RESULTS DIFFER SLIGHTLY FROM PAPER:
+- Monte Carlo randomness (different random seeds)
+- We use N=100, m=200; paper uses N=500, m=500
+- More samples → closer to paper values
+
+
+================================================================================
+PART 7: TWO-ASSET EXTENSION (TABLE III)
+================================================================================
+
+THE DIFFERENCE:
+Instead of one stock, you have TWO stocks.
+Payoff = max{K - min(S1, S2), 0}
+
+You profit based on the WORSE performing stock.
+
+CODE CHANGES:
+- StochasticVolatilityModelTwoAsset: Handles 2D arrays for two assets
+- LSMCTwoAsset: Different basis functions for two assets
+- ParticleFilterTwoAsset: Particles are 2D (volatility for each asset)
+- Everything else follows the same logic, just with 2D arrays
+
+
+================================================================================
+PART 8: QUICK REFERENCE - WHICH CODE DOES WHAT
+================================================================================
+
+CLASS: StochasticVolatilityModel
+--------------------------------
+- __init__: Store parameters (r, K, δ, T, θ, λ, γ, μ, S0, X0)
+- simulate_hidden_state: X_{t+1} from X_t (equation 20)
+- simulate_observation: S_{t+1} from X_{t+1}, S_t (equation 19)
+- observation_likelihood: p(S_t | X_t, S_{t-1}) for particle weighting
+- payoff: Discounted put option payoff
+- generate_path: One full path (X_0:T, S_0:T)
+- generate_paths: Many paths for Monte Carlo
+
+CLASS: ParticleFilter
+---------------------
+- __init__: Store model and number of particles m
+- initialize: Create m particles at X_0
+- update: Predict → Weight → Resample cycle
+- filter_path: Run filtering on entire observation sequence
+
+CLASS: LSMC
+-----------
+- __init__: Store model
+- basis_functions: H1 = {S, S², (K-S)+, ...}
+- fit: Backward induction to get coefficients and lower bound
+- _evaluate_policy: Test the policy on fresh paths
+- get_stopping_rule: Return function that says "stop or continue"
+
+CLASS: NestedSimulation
+-----------------------
+- __init__: Store model and number of subpaths l
+- estimate_martingale_difference: Δ_t = G_t - G_{t-1}
+- _estimate_expected_payoff_from_prev: E[payoff | info at t-1]
+- _estimate_expected_payoff_from_curr: E[payoff | info at t]
+
+CLASS: FilteringBasedDuality
+----------------------------
+- __init__: Store model and simulation parameters (N, m, l)
+- compute_upper_bound: Main algorithm combining everything
+
+FUNCTIONS:
+----------
+- run_all_parameter_sets: Run Table II experiments
+- run_table3_parameter_sets: Run Table III experiments
+- save_results_to_file: Write results to results.txt
+- run_quick_test: Fast test with reduced parameters
+
+
+================================================================================
+PART 9: COMMON QUESTIONS
+================================================================================
+
+Q: Why can't we just find the optimal solution directly?
+A: The "filtering distribution" (our belief about volatility) is infinite-
+   dimensional. We'd need to track a continuous probability distribution,
+   which is computationally impossible.
+
+Q: Why use particle filtering instead of other methods?
+A: Particle filtering is flexible and works for any model. It approximates
+   the continuous distribution with discrete "particles."
+
+Q: Why is the lower bound always ≤ upper bound?
+A: Lower bound uses a specific (suboptimal) strategy - can't do better than
+   optimal. Upper bound comes from duality theory - provides a ceiling.
+
+Q: What if the gap between bounds is large?
+A: Either use more particles/paths, or the stopping rule isn't good enough.
+   Large gap = high uncertainty about true value.
+
+Q: Why do some results have negative gaps?
+A: Monte Carlo noise. With enough samples, UB ≥ LB always. Small negative
+   gaps are just statistical fluctuation.
+
+
+================================================================================
+END OF EXPLANATION
+================================================================================
