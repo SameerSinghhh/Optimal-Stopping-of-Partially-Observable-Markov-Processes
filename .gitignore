@@ -20,3 +20,9 @@ venv/
 # OS
 .DS_Store
 Thumbs.db
+
+# PDFs (too large for git)
+readings/
+
+# Logs
+*.log

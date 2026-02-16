@@ -1,283 +1,110 @@
-# Optimal Stopping of Partially Observable Markov Processes
+# Optimal Stopping with Random Horizon: Posterior Filtering and Numerical Experiments
 
-Implementation of the paper:
-> **"Optimal Stopping of Partially Observable Markov Processes: A Filtering-Based Duality Approach"**
-> Fan Ye and Enlu Zhou (2012)
+REU Project — Michigan CS, February 2026
 
-## What This Code Does
+## Overview
 
-This code prices **American put options** when the market volatility is **hidden** (not directly observable). Instead of knowing the exact volatility, we can only infer it from observing stock prices over time.
+We study optimal stopping problems where the agent observes a diffusion process with unknown drift parameter theta and faces a random horizon gamma whose intensity depends on theta. The agent learns about theta from two sources: (i) the observed diffusion trajectory, and (ii) the event of survival.
 
-### The Problem in Simple Terms
+We derive posterior update formulas for three prior families and validate them through numerical experiments:
 
-Imagine you own a put option that gives you the right to sell a stock at a fixed price (strike price). You need to decide **when** to exercise this option to maximize your profit. The challenge:
+1. **K-point priors** (including Bernoulli K=2) — finite-dimensional log-odds filter
+2. **Gaussian priors** — Kalman-Bucy filter with survival correction
+3. **Arbitrary priors** — K-point discretization converging to exact solutions
 
-1. **The volatility changes randomly over time** (stochastic volatility)
-2. **You can't directly see the volatility** - you only see the stock price
-3. **You must decide when to exercise** based only on what you can observe
-
-This is called an **optimal stopping problem under partial observation**.
-
-## Key Concepts
-
-### Hidden Markov Model
-
-The market has two components:
+## Repository Structure
 
 ```
-Hidden State (X_t):     Log-volatility - you CANNOT see this
-                        Controls how "jumpy" the stock price is
-
-Observable State (S_t): Stock price - you CAN see this
+├── bernoulli_filter_with_survival.py    # K=2 Bernoulli filter (Section 3/6)
+├── gaussian_filter_with_survival.py     # Gaussian conjugate filter (Section 4/7)
+├── arbitrary_prior_convergence.py       # K-point approximation of arbitrary priors (Section 5/9)
+├── optimal_stopping_pomp.py             # Ye-Zhou (2012) replication: particle filtering + duality
+├── run_replication.py                   # 20-run replication driver with checkpointing
+├── optimal_stopping_random_horizon.tex  # Paper (LaTeX)
+├── figures/                             # All generated figures
+│   ├── figure1_single_path.png          # Bernoulli filter: single path
+│   ├── figure2_multiple_paths.png       # Bernoulli filter: 5 paths
+│   ├── figure3_gaussian_single.png      # Gaussian filter: single path
+│   ├── figure4_gaussian_multi.png       # Gaussian filter: 5 paths
+│   ├── figure5_parameter_sensitivity.png # Survival shift vs hazard coefficient
+│   ├── figure6_arbitrary_prior_convergence.png  # K-point convergence to Gaussian
+│   └── figure7_convergence_rate.png     # Averaged convergence rate over 20 paths
+├── readings/                            # Reference papers
+├── checkpoint.json                      # Ye-Zhou replication checkpoint
+├── results.txt                          # Ye-Zhou replication results
+└── explanation.txt                      # Math-to-code explanation for Ye-Zhou
 ```
 
-The volatility follows a mean-reverting process (Ornstein-Uhlenbeck), meaning it tends to return to a long-term average level.
+## Quick Start
 
-### Lower and Upper Bounds
+```bash
+# Run the Bernoulli filter (Figures 1-2, 5)
+python bernoulli_filter_with_survival.py
 
-Since finding the exact optimal solution is computationally intractable, this method finds **bounds** on the true option price:
+# Run the Gaussian filter (Figures 3-4)
+python gaussian_filter_with_survival.py
 
-- **Lower Bound (LB)**: Uses a suboptimal exercise strategy (LSMC method). The true price is at least this much.
-- **Upper Bound (UB)**: Uses martingale duality with particle filtering. The true price is at most this much.
+# Run the arbitrary prior convergence experiment (Figures 6-7)
+python arbitrary_prior_convergence.py
+```
 
-**The true option price lies between LB and UB.** A smaller gap means a more accurate estimate.
+## Key Results
+
+### Bernoulli Filter (K=2)
+- Posterior correctly identifies true theta in 92% of paths (with survival), 94% (without)
+- Survival shifts posterior by ~2.4% away from high-hazard parameter
+- Validates the survival-diffusion tension: diffusion dominates but survival opposes
+
+### Gaussian Filter
+- Variance follows Riccati equation exactly (error < 1e-4 vs closed form)
+- Survival correction is small (~1e-5 per step) due to small v0 and hazard coefficient
+- Posterior mean converges toward theta_true with narrowing credible bands
+
+### Arbitrary Prior Convergence
+- K-point discretization of Gaussian prior converges to exact Gaussian filter
+- Max error: ~0.02 (K=3) → ~3e-4 (K=100)
+- Convergence rate: approximately O(1/K), verified across 20 independent paths
 
 ## The Mathematics
 
-### Stock Price Dynamics (What You Observe)
+### Problem Setup
+- Observed process: dX_t = theta dt + sigma dW_t
+- Unknown parameter: theta with prior pi_0
+- Random horizon: P(gamma > t | theta, X) = exp(-integral Lambda(X_s, theta) ds)
+- Hazard rate: Lambda(X, theta) = c * theta * max(X, 0)^2
+
+### Posterior Update
+The unnormalized posterior weight combines diffusion and survival likelihoods:
 
 ```
-S_{t+1} = S_t × exp((r - σ²/2)δ + σ × μ × √δ × Z¹)
+Z_t(theta) = L_t^diff(theta) * exp(-integral_0^t Lambda(X_s, theta) ds)
 ```
 
-Where:
-- `S_t` = stock price at time t
-- `r` = interest rate (0.05 = 5% per year)
-- `σ = exp(X_t)` = volatility (derived from hidden state)
-- `δ` = time step (0.1 = 1/10 of a year)
-- `μ` = observation noise parameter
-- `Z¹` = random normal noise
+where L_t^diff is the Girsanov likelihood ratio.
 
-### Volatility Dynamics (Hidden)
+### Three Filter Implementations
 
-```
-X_{t+1} = X_t × e^{-λδ} + θ(1 - e^{-λδ}) + γ × √(...) × Z²
-```
+| | Bernoulli (K=2) | Gaussian | Arbitrary |
+|---|---|---|---|
+| State | log-odds r_t | mean m_t, variance v_t | K weights pi_k |
+| Diffusion | (alpha_1-alpha_2) dW^0 | (v_t/sigma) dI_t | alpha_k dX/sigma |
+| Survival | -(Lambda_1-Lambda_2) dt | -v_t f(X_t) dt | -Lambda_k dt |
+| Closed form? | Yes | Yes | Approximate (K→∞) |
 
-Where:
-- `X_t` = log-volatility at time t
-- `θ` = long-term mean level
-- `λ` = mean-reversion rate (how fast volatility returns to θ)
-- `γ` = volatility of volatility
-- `Z²` = random noise with variance μ²
+## Ye-Zhou (2012) Replication
 
-### Put Option Payoff
-
-For a single asset:
-```
-Payoff at time t = max(0, exp(-r×δ×t) × (K - S_t))
-```
-
-For two assets (minimum):
-```
-Payoff at time t = max(0, exp(-r×δ×t) × (K - min(S¹_t, S²_t)))
-```
-
-Where `K = 40` is the strike price.
-
-## The Algorithms
-
-### 1. Particle Filtering (Algorithm 2)
-
-**Purpose**: Estimate the hidden volatility from observed stock prices.
-
-**How it works**:
-1. Maintain many "particles" (guesses about the current volatility)
-2. When new stock price is observed, update particles:
-   - Predict: Move each particle forward using volatility dynamics
-   - Weight: Particles that better explain the observed stock price get higher weights
-   - Resample: Select particles based on weights (good guesses survive)
-
-### 2. LSMC - Least Squares Monte Carlo
-
-**Purpose**: Find a "good enough" exercise strategy to get a lower bound.
-
-**How it works**:
-1. Simulate many stock price paths
-2. Work backwards from the end (dynamic programming)
-3. At each time step, use regression to estimate "continuation value" (expected payoff if you wait)
-4. Exercise rule: Stop if immediate payoff > continuation value
-
-### 3. Nested Simulation (Algorithm 3)
-
-**Purpose**: Compute the martingale differences needed for the upper bound.
-
-**How it works**:
-1. For each particle at time t-1, simulate future paths and compute expected payoff
-2. For each particle at time t, simulate future paths and compute expected payoff
-3. The difference forms a martingale increment
-
-### 4. Filtering-Based Duality (Algorithm 1)
-
-**Purpose**: Compute the upper bound.
-
-**How it works**:
-1. Generate observation paths
-2. Run particle filtering to estimate volatility distribution
-3. Compute martingale differences using nested simulation
-4. Upper bound = Expected value of max over time of (payoff - martingale)
-
-## Parameters
-
-### Fixed Parameters (from paper)
-
-| Parameter | Value | Meaning |
-|-----------|-------|---------|
-| r | 0.05 | Interest rate (5% per year) |
-| K | 40 | Strike price |
-| δ | 0.1 | Time step (1/10 year) |
-| T | 10 | Number of exercise opportunities |
-| S₀ | 36 | Initial stock price |
-
-### Variable Parameters (10 sets tested)
-
-| Parameter | Meaning | Range |
-|-----------|---------|-------|
-| θ | Long-term mean of log-volatility | log(0.1) to log(0.3) |
-| λ | Mean-reversion rate | 0.5 to 2.0 |
-| γ | Volatility of volatility | 0.3 to 1.0 |
-| μ | Observation noise | 0.3 or 1.0 |
-
-**Note**: θ = log(0.2) means the long-term volatility is 20% (σ = exp(log(0.2)) = 0.2).
-
-## Usage
-
-### Full Replication (Recommended)
-
-The paper reports results as the **average of 20 independent runs** with standard errors. Use `run_replication.py` for exact replication:
+The repo also includes a full replication of Ye & Zhou's filtering-based duality approach for pricing American options under partially observable stochastic volatility.
 
 ```bash
-# Run full replication with 20-run averaging (matches paper exactly)
+# Full replication (20 runs, ~20-30 hours)
 python run_replication.py
 
-# Run only Table II (one asset)
-python run_replication.py table2
-
-# Run only Table III (two assets)
-python run_replication.py table3
-
-# Check current progress
-python run_replication.py status
-
-# Generate results.txt from checkpoint data
-python run_replication.py results
-
-# Reset and start over
-python run_replication.py reset
-```
-
-### Checkpointing & Resume
-
-The replication script saves progress after **each individual run** to `checkpoint.json`. This means:
-
-- **Safe to interrupt**: Close your laptop, kill the process — no progress lost
-- **Resume anytime**: Just run `python run_replication.py` again
-- **At most lose 1 run**: Only the in-progress run is lost on interruption
-
-### Quick Testing
-
-For quick tests (single run, not paper-accurate):
-
-```bash
-# Quick test with reduced parameters
+# Quick single-run test
 python optimal_stopping_pomp.py quick
-
-# Single run of Table II
-python optimal_stopping_pomp.py table2
-
-# Single run of Table III
-python optimal_stopping_pomp.py table3
 ```
-
-## Output
-
-### results.txt
-
-Final results with averaged values (mean ± standard error from 20 runs):
-- Our computed LB and UB values
-- Paper's original values for comparison
-- The gap between UB and LB (smaller = better)
-
-### checkpoint.json
-
-Raw data from all individual runs:
-- LB and UB values from each of the 20 runs per parameter set
-- Used for resume capability and computing statistics
-
-## File Structure
-
-```
-run_replication.py         # Main replication script (20-run averaging, checkpointing)
-optimal_stopping_pomp.py   # Core implementation of all algorithms
-checkpoint.json            # Progress checkpoint (auto-generated)
-results.txt                # Final averaged results (auto-generated)
-explanation.txt            # Detailed explanation connecting paper math to code
-README.md                  # This file
-OSPO_Nov08_2012.pdf        # Original paper
-```
-
-## Code Structure
-
-| Class | Purpose |
-|-------|---------|
-| `StochasticVolatilityModel` | One-asset model (equations 19-20) |
-| `StochasticVolatilityModelTwoAsset` | Two-asset model for Table III |
-| `ParticleFilter` | Algorithm 2: Estimate hidden volatility |
-| `LSMC` | Least-Squares Monte Carlo for lower bound |
-| `NestedSimulation` | Algorithm 3: Martingale differences |
-| `FilteringBasedDuality` | Algorithm 1: Upper bound computation |
-
-## Methodology: Matching the Paper
-
-Our implementation exactly matches the paper's methodology:
-
-| Aspect | Paper | Our Implementation |
-|--------|-------|-------------------|
-| Independent runs | 20 | 20 |
-| LSMC paths | 50,000 | 50,000 |
-| Outer simulation paths (N) | 500 | 500 |
-| Particles (m) | 500 | 500 |
-| Nested subpaths (l) | 10 | 10 |
-| Reporting | mean (std error) | mean (std error) |
-
-## Why This Matters
-
-1. **Realistic modeling**: Real markets have unobservable volatility
-2. **Better pricing**: Accounts for uncertainty in volatility estimation
-3. **Quality measure**: The gap between LB and UB tells you how good your estimate is
-4. **Flexibility**: Can be applied to any optimal stopping problem with partial observations
-
-## Computational Notes
-
-- **Full replication**: ~20-30 hours total (20 runs × 10 parameter sets × 2 tables)
-- **Single run**: ~3-5 minutes per parameter set
-- **Checkpointing**: Progress saved after each run — safe to interrupt
-- Uses Monte Carlo simulation (results vary slightly between runs, hence 20-run averaging)
-
-## Validation
-
-The implementation has been validated through diagnostic tests:
-
-1. **Gap Distribution Test**: Verified that LB > UB occurrences are due to Monte Carlo variance, not systematic bias. The 95% confidence interval for mean(UB - LB) includes zero across all parameter sets.
-
-2. **Martingale Property Test**: Confirmed E[Δ_t] ≈ 0 for all time steps (all t-statistics within [-1.96, 1.96]).
-
-3. **Convergence Test**: Upper bound converges as number of particles m increases.
-
-**Conclusion**: The implementation is correct. When LB slightly exceeds UB in individual runs (which occurs ~50% of the time for tight bounds), this is expected Monte Carlo variance that averages out over the 20 independent runs.
 
 ## References
 
-- Ye, F., & Zhou, E. (2012). Optimal Stopping of Partially Observable Markov Processes: A Filtering-Based Duality Approach.
-- Longstaff, F. A., & Schwartz, E. S. (2001). Valuing American options by simulation: A simple least-squares approach.
-- Rogers, L. C. G. (2002). Monte Carlo valuation of American options.
+1. Ye, F. & Zhou, E. (2012). "Optimal Stopping of Partially Observable Markov Processes: A Filtering-Based Duality Approach." IEEE Trans. Automatic Control.
+2. Fang, R. (2026). "Optimal Stopping with Random Horizon." Working paper.
+3. Haugh, M. & Kogan, L. (2004). "Pricing American Options: A Duality Approach." Operations Research.

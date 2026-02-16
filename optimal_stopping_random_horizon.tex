@@ -1,0 +1,780 @@
+\documentclass[11pt]{article}
+
+% --- Packages ---
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath, amssymb, amsthm}
+\usepackage{mathtools}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{hyperref}
+\usepackage{cleveref}
+\usepackage{enumitem}
+\usepackage{booktabs}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{xcolor}
+\usepackage{tcolorbox}
+
+% --- Theorem environments ---
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{corollary}[theorem]{Corollary}
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{example}[theorem]{Example}
+\theoremstyle{remark}
+\newtheorem{remark}[theorem]{Remark}
+
+% --- Notation shortcuts ---
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\PP}{\mathbb{P}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\F}{\mathcal{F}}
+\newcommand{\diff}{\mathrm{diff}}
+\newcommand{\dif}{\,\mathrm{d}}
+\DeclareMathOperator{\Var}{Var}
+
+% ======================================================================
+\begin{document}
+
+\title{Optimal Stopping with Random Horizon:\\
+Posterior Filtering and Numerical Experiments}
+\author{REU Project}
+\date{February 2026}
+\maketitle
+
+\begin{abstract}
+We study optimal stopping problems where the agent observes a diffusion process
+with unknown drift parameter $\theta$ and faces a random horizon $\gamma$ whose
+intensity depends on $\theta$. The agent learns about $\theta$ from two sources:
+(i)~the observed diffusion trajectory, and (ii)~the event of survival.
+We derive the posterior update formulas for three prior families:
+$K$-point priors (including Bernoulli), Gaussian priors, and arbitrary priors.
+We validate the filtering equations through numerical experiments that
+demonstrate the interplay between diffusion learning and survival information.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+% ======================================================================
+\section{Introduction and Problem Setup}
+\label{sec:intro}
+% ======================================================================
+
+Let $(\Omega, \F, (\F_t)_{t \geq 0}, \PP)$ be a filtered probability space
+supporting:
+\begin{itemize}[nosep]
+  \item a $d$-dimensional Brownian motion $W = (W_t)_{t \geq 0}$,
+  \item an unobserved random parameter $\theta \in \Theta \subset \R^m$ with
+        prior distribution $\pi_0$,
+  \item a random time horizon $\gamma$.
+\end{itemize}
+
+We observe an $\R^d$-valued process $X = (X_t)_{t \geq 0}$ satisfying
+\begin{equation}\label{eq:dynamics}
+  \dif X_t^i = \mu_i(X_t, \theta) \dif t + \sum_{j=1}^d \sigma_{ij}(X_t) \dif W_t^j,
+  \qquad i = 1, \ldots, d,
+\end{equation}
+with initial condition $X_0 = x \in (0,\infty)^d$. The drift depends on the
+unknown parameter $\theta$; the diffusion coefficients $\sigma_{ij}$ do
+\emph{not} depend on $\theta$.
+
+Conditional on $(X, \theta)$, define the intensity process
+\begin{equation}\label{eq:intensity}
+  \lambda_t := \Lambda(X_t, \theta) \geq 0,
+\end{equation}
+and let $\gamma$ be the random horizon with conditional survival function
+\begin{equation}\label{eq:survival}
+  \PP(\gamma > t \mid \theta, (X_u)_{0 \leq u \leq t})
+  = \exp\!\Bigl(-\int_0^t \Lambda(X_u, \theta) \dif u\Bigr).
+\end{equation}
+
+Let $A_t := \mathbf{1}_{\{t < \gamma\}}$ be the survival indicator. The agent
+learns about $\theta$ from two information sources:
+\begin{enumerate}[nosep]
+  \item the observed trajectory $\{X_u : 0 \leq u \leq t\}$, and
+  \item the survival information $\{A_u : 0 \leq u \leq t\}$.
+\end{enumerate}
+
+The observation filtration is
+$\F_t^X = \sigma((X_u)_{0 \leq u \leq t},\, \mathbf{1}_{\{\gamma \leq t\}})$.
+We consider the optimal stopping problem
+\begin{equation}\label{eq:stopping}
+  V = \sup_{\tau \in \mathcal{T}} \E\bigl[g(\tau, X_\tau, \theta)\,
+      \mathbf{1}_{\tau < \gamma}\bigr].
+\end{equation}
+
+
+\subsection{Applications}
+\begin{itemize}[nosep]
+  \item \textbf{Robotics:} Complete a task before a system with unknown
+        reliability fails.
+  \item \textbf{Bandits:} Multi-armed bandit where an arm may disappear
+        (unobserved budget).
+  \item \textbf{Clinical trials:} Intervene before a patient experiences
+        an adverse event.
+  \item \textbf{Finance:} Optimal exercise under credit risk with unknown
+        default intensity.
+\end{itemize}
+
+
+% ======================================================================
+\section{Posterior Reformulation}
+\label{sec:posterior}
+% ======================================================================
+
+\subsection{Bayes Formula and Likelihood Decomposition}
+
+Define the posterior distribution of $\theta$ at time $t$:
+\begin{equation}\label{eq:posterior-def}
+  \Pi_t(B) := \PP(\theta \in B \mid \F_t^X), \qquad B \subset \Theta.
+\end{equation}
+
+By Bayes' formula, for any Borel set $B \subset \Theta$,
+\begin{equation}\label{eq:bayes}
+  \PP(\theta \in B \mid X_{[0,t]},\, \gamma > t)
+  \propto \int_B \PP(X_{[0,t]},\, \gamma > t \mid \theta = \vartheta)\,
+          \pi_0(\dif \vartheta).
+\end{equation}
+
+Using $\PP(A, B \mid \theta) = \PP(A \mid \theta)\,\PP(B \mid A, \theta)$,
+the likelihood decomposes as
+\begin{equation}\label{eq:likelihood-decomp}
+  \PP(X_{[0,t]},\, \gamma > t \mid \theta)
+  = \underbrace{\PP(X_{[0,t]} \mid \theta)}_{\text{diffusion likelihood}}
+    \cdot \underbrace{\PP(\gamma > t \mid X_{[0,t]}, \theta)}_{\text{survival likelihood}}.
+\end{equation}
+
+
+\subsection{Survival Likelihood}
+
+From~\eqref{eq:survival}, the survival likelihood component is
+\begin{equation}\label{eq:surv-like}
+  \PP(\gamma > t \mid X_{[0,t]}, \theta)
+  = \exp\!\Bigl(-\int_0^t \Lambda(X_s, \theta) \dif s\Bigr).
+\end{equation}
+
+
+\subsection{Diffusion Likelihood}
+
+Introduce a reference probability measure $\PP_0$ under which
+\begin{equation}\label{eq:P0}
+  \dif X_t = \sigma(X_t) \dif W_t^0,
+\end{equation}
+i.e., $X$ has zero drift. Under the true measure $\PP_\theta$:
+$\dif X_t = b(X_t, \theta) \dif t + \sigma(X_t) \dif W_t$.
+Define the signal-to-noise ratio
+\begin{equation}\label{eq:alpha}
+  \alpha(x, \theta) := \frac{b(x, \theta)}{\sigma(x)}.
+\end{equation}
+
+By Girsanov's theorem, the Radon--Nikodym derivative is
+\begin{equation}\label{eq:girsanov}
+  L_t^{\diff}(\theta)
+  := \frac{\dif \PP_\theta}{\dif \PP_0}\bigg|_{\F_t^X}
+  = \exp\!\Bigl(\int_0^t \alpha(X_s, \theta) \dif W_s^0
+               - \tfrac{1}{2}\int_0^t \alpha(X_s, \theta)^2 \dif s\Bigr),
+\end{equation}
+so $\PP(X_{[0,t]} \mid \theta) \propto L_t^{\diff}(\theta)$.
+
+
+\subsection{Combined Posterior}
+
+Define the unnormalized posterior weight
+\begin{equation}\label{eq:Zt}
+  \boxed{Z_t(\theta) := L_t^{\diff}(\theta)
+  \cdot \exp\!\Bigl(-\int_0^t \Lambda(X_s, \theta) \dif s\Bigr).}
+\end{equation}
+
+The posterior distribution is then
+\begin{equation}\label{eq:posterior}
+  \Pi_t(B) = \frac{\int_B Z_t(\vartheta)\, \pi_0(\dif \vartheta)}
+                   {\int_\Theta Z_t(\vartheta)\, \pi_0(\dif \vartheta)}.
+\end{equation}
+
+
+% ======================================================================
+\section{\texorpdfstring{$K$}{K}-Point Prior}
+\label{sec:kpoint}
+% ======================================================================
+
+\subsection{Setup}
+
+Specialize to $\Theta = \{\theta_1, \ldots, \theta_K\}$ with prior masses
+$\pi_0^k := \PP(\theta = \theta_k)$, $\sum_{k=1}^K \pi_0^k = 1$.
+From~\eqref{eq:posterior}, the posterior mass at $\theta_k$ is
+\begin{equation}\label{eq:kpoint-posterior}
+  \pi_t^k := \Pi_t(\{\theta_k\})
+  = \frac{\pi_0^k\, Z_t(\theta_k)}{\sum_{\ell=1}^K \pi_0^\ell\, Z_t(\theta_\ell)}.
+\end{equation}
+
+
+\subsection{Log-Odds Dynamics}
+
+Directly differentiating~\eqref{eq:kpoint-posterior} is cumbersome due to
+the normalization. We instead work with odds ratios, which cancel the denominator.
+
+Select a reference state $\theta_K$ and define, for $k = 1, \ldots, K-1$,
+\begin{equation}\label{eq:odds}
+  R_t^k := \frac{\pi_t^k}{\pi_t^K}, \qquad r_t^k := \log R_t^k.
+\end{equation}
+
+Using~\eqref{eq:kpoint-posterior}, the normalization cancels:
+$r_t^k = \log\frac{\pi_0^k}{\pi_0^K} + \log Z_t(\theta_k) - \log Z_t(\theta_K)$.
+
+Differentiating $\log Z_t(\theta) = \log L_t^{\diff}(\theta) - \int_0^t
+\Lambda(X_s,\theta)\dif s$ and applying It\^o's formula to~\eqref{eq:girsanov}:
+\begin{equation}\label{eq:dlogZ}
+  \dif \log Z_t(\theta)
+  = \alpha(X_t, \theta)\, \dif W_t^0
+  - \tfrac{1}{2}\alpha(X_t, \theta)^2 \dif t
+  - \Lambda(X_t, \theta) \dif t.
+\end{equation}
+
+Combining, we obtain the \textbf{log-odds dynamics}:
+\begin{equation}\label{eq:logodds-general}
+  \boxed{
+  \dif r_t^k
+  = (\alpha_k - \alpha_K)\, \dif W_t^0
+  - \tfrac{1}{2}(\alpha_k^2 - \alpha_K^2)\, \dif t
+  - (\Lambda_k - \Lambda_K)\, \dif t,
+  }
+\end{equation}
+where $\alpha_k = \alpha(X_t, \theta_k)$ and $\Lambda_k = \Lambda(X_t, \theta_k)$.
+
+\begin{remark}[Recovery of posterior probabilities]
+From $R_t^k = \pi_t^k / \pi_t^K$, the posterior probabilities are
+\begin{equation}\label{eq:recovery}
+  \pi_t^K = \frac{1}{1 + \sum_{j=1}^{K-1} R_t^j}, \qquad
+  \pi_t^k = \frac{R_t^k}{1 + \sum_{j=1}^{K-1} R_t^j},
+  \quad k = 1, \ldots, K-1.
+\end{equation}
+\end{remark}
+
+
+\subsection{Bernoulli Case \texorpdfstring{$(K=2)$}{(K=2)}}
+\label{sec:bernoulli}
+
+When $K = 2$, there is a single log-odds process $r_t = \log(\pi_t^1 / \pi_t^2)$:
+\begin{equation}\label{eq:logodds-bernoulli}
+  \dif r_t
+  = (\alpha_1 - \alpha_2)\, \dif W_t^0
+  - \tfrac{1}{2}(\alpha_1^2 - \alpha_2^2)\, \dif t
+  - \underbrace{(\Lambda_1 - \Lambda_2)\, \dif t}_{\text{survival term}},
+\end{equation}
+with $\pi_t^1 = e^{r_t}/(1 + e^{r_t})$ and $\pi_t^2 = 1/(1 + e^{r_t})$.
+
+\begin{remark}[Implementation: $\dif W_t^0$ vs.\ innovation]
+\label{rem:dW0}
+In~\eqref{eq:logodds-bernoulli}, $W^0$ is the Brownian motion under
+the reference measure $\PP_0$, defined by $\dif X_t = \sigma \dif W_t^0$.
+Thus $\dif W_t^0 = \dif X_t / \sigma$.
+
+This is \textbf{not} the innovation process
+$\dif \tilde{I}_t = (\dif X_t - \bar\theta_t \dif t)/\sigma$
+where $\bar\theta_t = \sum_k \pi_t^k \theta_k$.
+The equivalent innovation form of~\eqref{eq:logodds-bernoulli} is
+\begin{equation}\label{eq:logodds-innovation}
+  \dif r_t
+  = (\alpha_1 - \alpha_2)\, \dif\tilde{I}_t
+  + (\alpha_1 - \alpha_2)^2 (\pi_t^1 - \tfrac{1}{2})\, \dif t
+  - (\Lambda_1 - \Lambda_2)\, \dif t.
+\end{equation}
+Mixing the innovation $\dif\tilde{I}_t$ with the $W^0$-form drift
+$-\tfrac{1}{2}(\alpha_1^2 - \alpha_2^2)$ produces incorrect results.
+\end{remark}
+
+
+\subsection{Limiting Regimes}
+
+Two limiting cases clarify how diffusion and survival separately drive learning.
+
+\paragraph{(i) Survival-only learning.}
+If $L_t^{\diff}(\theta_1) = L_t^{\diff}(\theta_2)$
+(the diffusion does not distinguish the parameters), then
+\[
+  \frac{Z_t(\theta_1)}{Z_t(\theta_2)}
+  = \exp\!\Bigl(-\int_0^t [\Lambda(X_s, \theta_1) - \Lambda(X_s, \theta_2)] \dif s\Bigr).
+\]
+The posterior drifts deterministically toward the lower-hazard parameter.
+
+\paragraph{(ii) Diffusion-only learning.}
+If $\Lambda(\cdot, \theta_1) = \Lambda(\cdot, \theta_2)$ along the observed path,
+then $Z_t(\theta_1)/Z_t(\theta_2) = L_t^{\diff}(\theta_1)/L_t^{\diff}(\theta_2)$,
+recovering the standard Wonham filter.
+
+
+\subsection{Sanity Checks}
+
+\begin{enumerate}[nosep]
+  \item \textbf{No-learning:} If $\alpha(\cdot, \theta_k) \equiv \alpha(\cdot, \theta_K)$
+        and $\Lambda(\cdot, \theta_k) \equiv \Lambda(\cdot, \theta_K)$ for all $k$,
+        then $\dif r_t^k \equiv 0$ and $\pi_t \equiv \pi_0$.
+  \item \textbf{Survival-only:} If $\alpha_k \equiv \alpha_K$, then
+        $\dif r_t^k = -(\Lambda_k - \Lambda_K)\dif t$, a deterministic drift
+        toward lower-hazard states.
+\end{enumerate}
+
+Both checks are confirmed numerically in \Cref{sec:numerics-bernoulli}.
+
+
+% ======================================================================
+\section{Gaussian Prior (Kalman--Bucy Filter with Survival)}
+\label{sec:gaussian}
+% ======================================================================
+
+We now derive the posterior update for the conjugate Gaussian case.
+This extends the classical Kalman--Bucy filter to incorporate survival information.
+
+\subsection{Setup}
+
+Consider the scalar case ($d = 1$) with:
+\begin{itemize}[nosep]
+  \item Prior: $\theta \sim \mathcal{N}(m_0, v_0)$.
+  \item Dynamics: $\dif X_t = \theta\, \dif t + \sigma\, \dif W_t$.
+  \item Hazard: $\Lambda(X_t, \theta) = f(X_t) \cdot \theta$ where
+        $f(x) \geq 0$ (linear in $\theta$).
+\end{itemize}
+
+\subsection{Preservation of Gaussian Conjugacy}
+
+\begin{proposition}\label{prop:gaussian}
+If $\Lambda(X_t, \theta) = f(X_t) \cdot \theta$ is linear in $\theta$,
+then the posterior $\theta \mid \F_t^X$ remains Gaussian for all $t \geq 0$.
+\end{proposition}
+
+\begin{proof}
+The log of the unnormalized posterior density is
+\begin{align}
+  \log\bigl[Z_t(\theta) \cdot \pi_0(\theta)\bigr]
+  &= \Bigl[\theta \int_0^t \frac{\dif X_s}{\sigma^2}
+     - \frac{\theta^2 t}{2\sigma^2}\Bigr]
+     - \theta \int_0^t f(X_s)\, \dif s
+     - \frac{(\theta - m_0)^2}{2 v_0} + C \notag \\
+  &= -\frac{\theta^2}{2}\Bigl(\frac{1}{v_0} + \frac{t}{\sigma^2}\Bigr)
+     + \theta\Bigl(\frac{m_0}{v_0} + \int_0^t \frac{\dif X_s}{\sigma^2}
+       - \int_0^t f(X_s)\, \dif s\Bigr) + C',
+  \label{eq:gaussian-logposterior}
+\end{align}
+where $C, C'$ do not depend on $\theta$.
+This is quadratic in $\theta$, so the posterior is
+$\mathcal{N}(m_t, v_t)$ with
+\begin{equation}\label{eq:gaussian-params}
+  v_t = \frac{1}{1/v_0 + t/\sigma^2}
+  = \frac{v_0 \sigma^2}{\sigma^2 + v_0 t},
+  \qquad
+  m_t = v_t \Bigl(\frac{m_0}{v_0} + \int_0^t \frac{\dif X_s}{\sigma^2}
+        - \int_0^t f(X_s)\, \dif s\Bigr).
+\end{equation}
+\end{proof}
+
+\subsection{Filtering SDEs}
+
+Differentiating~\eqref{eq:gaussian-params}:
+
+\begin{equation}\label{eq:kalman-variance}
+  \boxed{\dif v_t = -\frac{v_t^2}{\sigma^2}\, \dif t}
+  \qquad \text{(same Riccati equation as standard Kalman--Bucy).}
+\end{equation}
+
+For the mean, write $m_t = v_t \cdot A_t$ where
+$A_t = m_0/v_0 + \int_0^t \dif X_s/\sigma^2 - \int_0^t f(X_s)\dif s$.
+By the product rule:
+\begin{align}
+  \dif m_t
+  &= A_t \, \dif v_t + v_t\, \dif A_t \notag \\
+  &= \frac{m_t}{v_t} \cdot \Bigl(-\frac{v_t^2}{\sigma^2}\Bigr) \dif t
+     + v_t \Bigl(\frac{\dif X_t}{\sigma^2} - f(X_t)\, \dif t\Bigr) \notag \\
+  &= \frac{v_t}{\sigma^2}(\dif X_t - m_t\, \dif t) - v_t\, f(X_t)\, \dif t.
+\end{align}
+
+Introducing the innovation $\dif\tilde{I}_t = (\dif X_t - m_t \dif t)/\sigma$:
+\begin{equation}\label{eq:kalman-mean}
+  \boxed{\dif m_t
+  = \frac{v_t}{\sigma}\, \dif\tilde{I}_t
+  - \underbrace{v_t\, f(X_t)\, \dif t}_{\text{survival correction}}.}
+\end{equation}
+
+\begin{remark}[Interpretation]
+Three key observations:
+\begin{enumerate}[nosep]
+  \item The \textbf{variance dynamics are unchanged} by survival---precision
+        accrues from diffusion observations alone.
+  \item Survival adds a \textbf{downward drift} $-v_t f(X_t) \dif t$ to
+        the posterior mean, shifting it toward lower $\theta$ values
+        (lower hazard).
+  \item The survival correction is modulated by $v_t$ (the remaining
+        uncertainty). As $v_t \to 0$, the survival effect vanishes---once
+        $\theta$ is well-identified from diffusion, survival adds little.
+\end{enumerate}
+\end{remark}
+
+\begin{remark}[When conjugacy breaks]
+If $\Lambda(X_t, \theta) = g(X_t) \cdot \theta^2$ (quadratic in $\theta$),
+the survival term contributes $-\theta^2 \int_0^t g(X_s)\dif s$ to the
+log-posterior. The precision becomes
+$P_t = 1/v_0 + t/\sigma^2 + 2\int_0^t g(X_s)\dif s$,
+so the posterior remains Gaussian but with \emph{smaller variance} than
+the standard Kalman--Bucy filter---survival information increases precision.
+
+For general nonlinear $\Lambda(X_t, \theta)$, the posterior is non-Gaussian
+and requires either particle filtering or a finite-point approximation
+(see \Cref{sec:arbitrary}).
+\end{remark}
+
+\subsection{Comparison with the Bernoulli Case}
+
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+& \textbf{Bernoulli ($K=2$)} & \textbf{Gaussian} \\
+\midrule
+State variable & Log-odds $r_t$ & Mean $m_t$, variance $v_t$ \\
+Diffusion signal & $(\alpha_1-\alpha_2)\dif W_t^0$ & $(v_t/\sigma)\dif\tilde{I}_t$ \\
+Survival term & $-(\Lambda_1-\Lambda_2)\dif t$ & $-v_t f(X_t)\dif t$ \\
+Variance evolution & N/A (discrete) & $\dif v_t = -v_t^2/\sigma^2\dif t$ (unchanged) \\
+Conjugacy preserved? & Always & When $\Lambda$ is $\leq$ quadratic in $\theta$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+
+% ======================================================================
+\section{Arbitrary Prior}
+\label{sec:arbitrary}
+% ======================================================================
+
+For a general prior $\pi_0$ (continuous density, mixture, etc.), the posterior
+is given by~\eqref{eq:posterior}:
+\[
+  \Pi_t(B) = \frac{\int_B Z_t(\vartheta)\, \pi_0(\dif\vartheta)}
+                   {\int_\Theta Z_t(\vartheta)\, \pi_0(\dif\vartheta)}.
+\]
+
+This is infinite-dimensional and generally intractable. Two computational
+approaches:
+
+\subsection{$K$-Point Approximation}
+
+Approximate $\pi_0$ by a discrete distribution on $K$ support points
+$\{\hat\theta_1, \ldots, \hat\theta_K\}$, then apply the $K$-point filter
+of \Cref{sec:kpoint}. This is tractable (tracks $K-1$ log-odds) and
+converges as $K \to \infty$ under regularity conditions.
+
+\textbf{Design choices:}
+\begin{itemize}[nosep]
+  \item Grid points: uniform, quantile-based, or adaptive.
+  \item Number of points: trade-off between accuracy and computational cost.
+\end{itemize}
+
+\subsection{Particle Filtering}
+
+Maintain $N$ weighted particles $\{(\theta^{(n)}, w_t^{(n)})\}_{n=1}^N$
+approximating $\Pi_t$. At each time step:
+\begin{enumerate}[nosep]
+  \item \textbf{Update weights:} Multiply each weight by the incremental
+        likelihood $\dif Z_t(\theta^{(n)}) / Z_{t-\dif t}(\theta^{(n)})$.
+  \item \textbf{Normalize:} $w_t^{(n)} \leftarrow w_t^{(n)} / \sum_n w_t^{(n)}$.
+  \item \textbf{Resample} if effective sample size drops below threshold.
+\end{enumerate}
+
+This approach is used in our existing Ye--Zhou replication code and can
+be extended to incorporate the survival likelihood.
+
+
+% ======================================================================
+\section{Numerical Experiments: Bernoulli Filter}
+\label{sec:numerics-bernoulli}
+% ======================================================================
+
+\subsection{Setup}
+
+We simulate the simplest case: $d = 1$, $\theta \in \{\theta_1, \theta_2\}$
+with symmetric prior $\pi_0^1 = \pi_0^2 = 0.5$.
+
+\begin{center}
+\begin{tabular}{llll}
+\toprule
+\textbf{Parameter} & \textbf{Symbol} & \textbf{Value} & \textbf{Description} \\
+\midrule
+Drift values & $\theta_1, \theta_2$ & $0.1, 0.3$ & Low and high drift \\
+Diffusion & $\sigma$ & $0.2$ & Observation noise \\
+True parameter & $\theta_{\text{true}}$ & $\theta_2 = 0.3$ & Ground truth \\
+Hazard & $\Lambda(X,\theta)$ & $c \cdot \theta \cdot \max(X,0)^2$ & $c = 0.1$ \\
+Time horizon & $T$ & $10$ & Maximum simulation time \\
+Time step & $\Delta t$ & $0.01$ & Euler discretization \\
+Initial condition & $X_0$ & $0.5$ & Starting value \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Algorithm}
+
+At each time step $t_i$:
+\begin{enumerate}[nosep]
+  \item Evolve: $X_{t_{i+1}} = X_{t_i} + \theta_{\text{true}}\,\Delta t
+        + \sigma\,\sqrt{\Delta t}\, Z_i$, \quad $Z_i \sim \mathcal{N}(0,1)$.
+  \item Default check: if $U_i < \Lambda(X_{t_i}, \theta_{\text{true}})\Delta t$
+        with $U_i \sim \text{Uniform}(0,1)$, set $\gamma = t_i$ and stop.
+  \item Update log-odds using~\eqref{eq:logodds-bernoulli} with
+        $\dif W_t^0 = \Delta X / \sigma$ (see \Cref{rem:dW0}).
+  \item Run in parallel: one filter with the survival term, one without.
+\end{enumerate}
+
+
+\subsection{Results: Single Path}
+
+\Cref{fig:single-path} shows a representative simulation. The observed process
+$X_t$ drifts upward (consistent with $\theta_{\text{true}} = 0.3$). The posterior
+correctly identifies $\theta_2$ as the true parameter. The comparison panel
+shows that survival information slightly reduces confidence in $\theta_2$,
+because $\theta_2$ has higher hazard---surviving is evidence \emph{against}
+the high-hazard parameter.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{figures/figure1_single_path.png}
+  \caption{Single path simulation of the Bernoulli filter. Top-left: observed
+  process. Top-right: posterior with survival. Bottom-left: log-odds comparison.
+  Bottom-right: impact of survival information on $\PP(\theta = \theta_2)$.}
+  \label{fig:single-path}
+\end{figure}
+
+
+\subsection{Results: Multiple Paths}
+
+\Cref{fig:multi-path} shows 5 independent simulations. The posterior
+consistently learns the correct parameter. Paths that default early
+(marked with $\times$) stop learning. The with/without survival panels
+are nearly identical for $c = 0.1$, confirming that the survival effect
+is small relative to the diffusion signal at this hazard strength.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{figures/figure2_multiple_paths.png}
+  \caption{Posterior $\PP(\theta = \theta_2)$ across 5 independent paths.
+  Left: with survival information. Right: without survival information.
+  Crosses mark default times.}
+  \label{fig:multi-path}
+\end{figure}
+
+
+\subsection{Validation}
+
+Over 50 independent simulations:
+\begin{itemize}[nosep]
+  \item Probabilities sum to 1: \checkmark\, (50/50)
+  \item Posterior favors true $\theta$ (with survival): 46/50 (92\%)
+  \item Posterior favors true $\theta$ (without survival): 47/50 (94\%)
+  \item Average survival shift: $-2.4\%$ on $\PP(\theta_{\text{true}})$
+  \item Sanity checks: no-learning (\checkmark), survival-only (\checkmark)
+\end{itemize}
+
+\subsection{The Survival--Diffusion Tension}
+
+A key finding: when $\theta_{\text{true}}$ has higher hazard, survival
+information \emph{opposes} diffusion learning. The expected drift of the
+log-odds under the true $\theta_2$ decomposes as:
+\[
+  \E[\dif r_t]
+  = \underbrace{-\tfrac{1}{2}(\alpha_1 - \alpha_2)^2\, \dif t}_{%
+    \text{diffusion: toward } \theta_2 \text{ (negative)}}
+  + \underbrace{(\Lambda_2 - \Lambda_1)\, \dif t}_{%
+    \text{survival: toward } \theta_1 \text{ (positive)}}.
+\]
+
+For our parameters:
+\begin{itemize}[nosep]
+  \item Diffusion drift: $-0.5$ per unit time (constant, strong).
+  \item Survival drift: $c(\theta_2 - \theta_1) X_t^2 = 0.02 X_t^2$
+        per unit time (grows with $X_t$).
+\end{itemize}
+
+The diffusion signal dominates for small $X_t$. At $X_t \approx 5$,
+the two forces balance. This trade-off is a characteristic feature of
+filtering with survival information.
+
+
+% ======================================================================
+\section{Numerical Experiments: Gaussian Filter}
+\label{sec:numerics-gaussian}
+% ======================================================================
+
+We apply the Gaussian filter of \Cref{sec:gaussian} using parameters matched
+to the Bernoulli case: $m_0 = 0.2$ (midpoint of $\theta_1, \theta_2$),
+$v_0 = 0.01$, $\sigma = 0.2$, $\theta_{\text{true}} = 0.3$,
+$\Lambda(X,\theta) = 0.1 \cdot \theta \cdot \max(X,0)^2$, $T = 10$,
+$\Delta t = 0.01$, $X_0 = 0.5$.
+
+\subsection{Gaussian Filter: Single Path Diagnostics}
+
+\Cref{fig:gaussian-single} shows a representative single-path simulation.
+The posterior mean $m_t$ converges toward $\theta_{\text{true}} = 0.3$
+with a 95\% credible band that narrows over time. The variance $v_t$
+follows the Riccati equation exactly (numerical vs.\ closed-form error
+$< 10^{-4}$), confirming that survival does not affect precision.
+The with/without survival comparison shows the survival correction
+pushes $m_t$ downward, but the effect is small ($\sim 10^{-5}$ per step)
+because $v_t$ and the hazard coefficient are both small.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{figures/figure3_gaussian_single.png}
+  \caption{Gaussian filter: single path. Top-left: observed process.
+  Top-right: posterior mean with 95\% credible band. Bottom-left: variance
+  (numerical vs.\ closed-form). Bottom-right: with vs.\ without survival.}
+  \label{fig:gaussian-single}
+\end{figure}
+
+\subsection{Gaussian Filter: Multiple Paths and Early Default}
+
+\Cref{fig:gaussian-multi} shows 5 independent paths. All posterior means
+converge toward $\theta_{\text{true}}$. Paths that default early
+(marked with $\times$) stop learning. The credible bands are nearly
+identical across paths, reflecting the path-independent Riccati variance.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{figures/figure4_gaussian_multi.png}
+  \caption{Gaussian posterior mean across 5 independent paths with
+  95\% credible bands. Crosses mark default times.}
+  \label{fig:gaussian-multi}
+\end{figure}
+
+
+% ======================================================================
+\section{Numerical Experiments: Parameter Sensitivity}
+\label{sec:numerics-sensitivity}
+% ======================================================================
+
+\subsection{Survival Impact vs.\ Hazard Strength}
+
+\Cref{fig:sensitivity} shows how the hazard coefficient $c$ controls
+the strength of the survival signal. For each $c \in \{0, 0.05, 0.1,
+0.2, 0.5, 1.0\}$, we run 50 independent Bernoulli filter simulations
+and measure the average survival shift
+$\bar\Delta = \E[\pi_t^2(\text{with}) - \pi_t^2(\text{without})]$.
+
+As $c$ increases, the survival shift grows in magnitude (more negative,
+pushing the posterior away from the high-hazard $\theta_2$). However,
+the diffusion signal continues to dominate for moderate $c$: even at
+$c = 1.0$, the filter correctly identifies $\theta_{\text{true}}$ in
+$> 85\%$ of surviving paths.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{figures/figure5_parameter_sensitivity.png}
+  \caption{Parameter sensitivity: survival shift and identification
+  accuracy as a function of hazard coefficient $c$.}
+  \label{fig:sensitivity}
+\end{figure}
+
+
+% ======================================================================
+\section{Numerical Experiments: Arbitrary Prior Convergence}
+\label{sec:numerics-arbitrary}
+% ======================================================================
+
+We validate the $K$-point approximation of \Cref{sec:arbitrary} by
+discretizing a Gaussian prior $\theta \sim \mathcal{N}(m_0, v_0)$ onto
+$K$ quantile-based grid points and comparing the resulting posterior
+mean to the exact Gaussian filter of \Cref{sec:gaussian}.
+
+\subsection{Method}
+
+Given $\mathcal{N}(m_0, v_0)$, we place $K$ support points at the
+midpoints of equal-probability bins:
+\[
+  \hat\theta_k = \Phi^{-1}\!\Bigl(\frac{k - 0.5}{K}\Bigr),
+  \qquad k = 1, \ldots, K,
+\]
+where $\Phi$ is the CDF of $\mathcal{N}(m_0, v_0)$, with equal weights
+$w_k = 1/K$. We then evolve unnormalized log-weights:
+\begin{equation}\label{eq:kpoint-logweight}
+  \dif(\log w_k)
+  = \alpha_k \frac{\dif X_t}{\sigma}
+  - \tfrac{1}{2}\alpha_k^2\, \dif t
+  - \Lambda(X_t, \hat\theta_k)\, \dif t,
+\end{equation}
+where $\alpha_k = \hat\theta_k / \sigma$.
+After normalizing via log-sum-exp, the posterior mean is
+$m_t^K = \sum_k \pi_t^k \hat\theta_k$.
+
+\subsection{Convergence Results}
+
+We run the $K$-point filter for $K \in \{3, 5, 10, 25, 50, 100\}$ on
+the \emph{same} simulated path as the exact Gaussian filter.
+\Cref{fig:convergence} shows the results: the $K$-point posterior mean
+converges visually to the exact Gaussian line as $K$ increases. The
+approximation error $|m_t^K - m_t^{\text{Gauss}}|$ decreases monotonically
+in $K$, with max error dropping from $\sim 0.02$ at $K = 3$ to
+$\sim 3 \times 10^{-4}$ at $K = 100$.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{figures/figure6_arbitrary_prior_convergence.png}
+  \caption{$K$-point approximation converging to the exact Gaussian filter.
+  Top-left: observed process. Top-right: posterior means for various $K$
+  overlaid with the exact Gaussian (red dashed). Bottom-left: error over time
+  (log scale). Bottom-right: max and mean error vs.\ $K$ (log-log).}
+  \label{fig:convergence}
+\end{figure}
+
+\subsection{Convergence Rate}
+
+To verify the convergence rate is robust across paths, we repeat the
+experiment over 20 independent simulations and average the errors.
+\Cref{fig:convergence-rate} shows the averaged max and mean errors on
+a log-log scale. The convergence rate is approximately $O(1/K)$ for
+the max error, consistent with quantile-based discretization of a
+smooth density.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.75\textwidth]{figures/figure7_convergence_rate.png}
+  \caption{Averaged convergence rate of the $K$-point approximation
+  over 20 independent paths. Reference slopes $O(1/K)$ and $O(1/K^2)$
+  shown for comparison.}
+  \label{fig:convergence-rate}
+\end{figure}
+
+This validates the arbitrary prior approach: for any continuous prior,
+discretization onto $K$ quantile points with the generalized $K$-point
+filter produces posterior estimates that converge to the true posterior
+as $K \to \infty$.
+
+
+% ======================================================================
+\section{Next Steps}
+\label{sec:next}
+% ======================================================================
+
+\begin{enumerate}
+  \item \textbf{Upper bound} via the duality approach
+        (martingale construction, see Ye--Zhou 2012).
+  \item \textbf{Lower bound} associated with a stopping strategy $\tau$,
+        with regret bound $0 \leq V - J(\tau) \leq UB - LB(\tau)$.
+  \item \textbf{Error analysis:} decompose the approximation error
+        from discretization, particle filtering, and finite-sample effects.
+  \item \textbf{Section 3 experiments:} different priors, different $\Lambda$,
+        $K$-point approximation of continuous priors, model misspecification,
+        disorder detection.
+\end{enumerate}
+
+
+% ======================================================================
+\section*{References}
+% ======================================================================
+
+\begin{enumerate}[label={[\arabic*]}]
+  \item Z.~Ye and X.Y.~Zhou, ``Optimal Stopping of Partially Observable
+        Markov Processes: A Filtering-Based Duality Approach,''
+        \emph{IEEE Trans.\ Automatic Control}, 2013.
+  \item R.~Fang, ``Optimal Stopping with Random Horizon (1.2+1.3),''
+        Working paper, February 2026.
+\end{enumerate}
+
+
+\end{document}
